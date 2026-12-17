@@ -26,8 +26,10 @@ export const MAX_PLAYERS = 60;
 export const OPTIONS_PER_VOTE = 4;
 const LOADING_STALE_MS = 45_000;
 
+/** For every setting, 0 means "no limit": no point target, no round limit, no timer. */
 export const LIMITS = {
   targetScore: { min: 1, max: 50 },
+  maxRounds: { min: 1, max: 100 },
   roundSeconds: { min: 5, max: 120 },
   voteSeconds: { min: 5, max: 60 },
 };
@@ -47,6 +49,7 @@ type GameRow = {
   host_token: string;
   status: Status;
   target_score: number;
+  max_rounds: number;
   difficulty: Difficulty;
   round_seconds: number;
   vote_seconds: number;
@@ -86,12 +89,18 @@ export type GameState = {
   status: Status;
   serverNow: number;
   settings: {
+    /** 0 = no point target. */
     targetScore: number;
+    /** 0 = unlimited rounds. */
+    maxRounds: number;
     difficulty: Difficulty;
     roundSeconds: number;
     voteSeconds: number;
   };
   roundNo: number;
+  /** True during the last round when there is a round limit. */
+  isFinalRound: boolean;
+  /** null when the current phase has no timer. */
   phaseEndsAt: number | null;
   error: string | null;
   players: PlayerView[];
@@ -130,10 +139,22 @@ const ms = (v: string | Date | null | undefined): number | null =>
 const iso = (t: number) => new Date(t).toISOString();
 
 function clampInt(v: unknown, min: number, max: number): number | undefined {
+  if (v === undefined || v === null || v === "") return undefined;
   const n = Math.round(Number(v));
   if (!Number.isFinite(n)) return undefined;
   return Math.min(max, Math.max(min, n));
 }
+
+/** Like clampInt, but 0 (or less) means "unlimited" and is kept as 0. */
+function clampOrZero(v: unknown, range: { min: number; max: number }): number | undefined {
+  const n = clampInt(v, 0, range.max);
+  if (n === undefined || n === 0) return n;
+  return Math.max(range.min, n);
+}
+
+/** A deadline `seconds` from `start`, or null when the timer is unlimited (0). */
+const deadline = (start: number, seconds: number) =>
+  seconds > 0 ? iso(start + seconds * 1000) : null;
 
 // ---------- loading ----------
 
@@ -233,9 +254,10 @@ export async function updateSettings(
   const game = await loadGame(code);
   assertHost(game, hostToken);
   if (game.status !== "lobby") throw new GameError("Settings are locked once the game starts", 409);
-  const target = clampInt(patch.targetScore, LIMITS.targetScore.min, LIMITS.targetScore.max);
-  const round = clampInt(patch.roundSeconds, LIMITS.roundSeconds.min, LIMITS.roundSeconds.max);
-  const vote = clampInt(patch.voteSeconds, LIMITS.voteSeconds.min, LIMITS.voteSeconds.max);
+  const target = clampOrZero(patch.targetScore, LIMITS.targetScore);
+  const maxRounds = clampOrZero(patch.maxRounds, LIMITS.maxRounds);
+  const round = clampOrZero(patch.roundSeconds, LIMITS.roundSeconds);
+  const vote = clampOrZero(patch.voteSeconds, LIMITS.voteSeconds);
   const difficulty = DIFFICULTIES.includes(patch.difficulty as Difficulty)
     ? (patch.difficulty as Difficulty)
     : undefined;
@@ -244,9 +266,10 @@ export async function updateSettings(
        target_score = coalesce($2, target_score),
        round_seconds = coalesce($3, round_seconds),
        vote_seconds = coalesce($4, vote_seconds),
-       difficulty = coalesce($5, difficulty)
+       difficulty = coalesce($5, difficulty),
+       max_rounds = coalesce($6, max_rounds)
      where id = $1`,
-    [game.id, target ?? null, round ?? null, vote ?? null, difficulty ?? null],
+    [game.id, target ?? null, round ?? null, vote ?? null, difficulty ?? null, maxRounds ?? null],
   );
 }
 
@@ -273,7 +296,7 @@ async function startVoting(game: GameRow, fromStatuses: Status[]): Promise<boole
       game.id,
       roundNo,
       iso(now),
-      iso(now + game.vote_seconds * 1000),
+      deadline(now, game.vote_seconds),
       game.round_no,
       fromStatuses,
     ],
@@ -349,7 +372,7 @@ async function loadQuestion(game: GameRow): Promise<void> {
     await sql(
       `update games set status = 'question', phase_started_at = $2, phase_ends_at = $3, last_error = null
        where id = $1 and status = 'loading' and round_no = $4`,
-      [game.id, iso(start), iso(start + game.round_seconds * 1000), game.round_no],
+      [game.id, iso(start), deadline(start, game.round_seconds), game.round_no],
     );
   } catch (error) {
     const message = error instanceof Error ? error.message : "Could not get a question";
@@ -497,7 +520,9 @@ export async function nextRound(code: string, hostToken: string | null): Promise
     "select coalesce(max(score), 0)::int as score from players where game_id = $1",
     [game.id],
   );
-  if ((top?.score ?? 0) >= game.target_score) {
+  const targetReached = game.target_score > 0 && (top?.score ?? 0) >= game.target_score;
+  const lastRoundPlayed = game.max_rounds > 0 && game.round_no >= game.max_rounds;
+  if (targetReached || lastRoundPlayed) {
     await sql("update games set status = 'finished', phase_ends_at = null where id = $1 and status = 'revealed'", [game.id]);
     return;
   }
@@ -587,11 +612,13 @@ export async function getState(
     serverNow: Date.now(),
     settings: {
       targetScore: game.target_score,
+      maxRounds: game.max_rounds,
       difficulty: game.difficulty,
       roundSeconds: game.round_seconds,
       voteSeconds: game.vote_seconds,
     },
     roundNo: game.round_no,
+    isFinalRound: game.max_rounds > 0 && game.round_no >= game.max_rounds,
     phaseEndsAt: ms(game.phase_ends_at),
     error: isHost ? game.last_error : null,
     players: ranked,

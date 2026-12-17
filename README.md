@@ -6,13 +6,18 @@ Live, Kahoot-style trivia with questions from the [Open Trivia Database](https:/
 
 1. **Host**: open the site on the big screen and press **Host a game**. You get a 6-digit code and a QR code.
 2. **Players**: join from a phone or PC at `/join` (or by scanning the QR code) and pick a name.
-3. **Settings** (in the lobby): points to win, difficulty (mixed, easy, medium, hard), time to answer, time to vote.
+3. **Settings** (in the lobby):
+   - points to win, or no target
+   - number of rounds, or unlimited
+   - difficulty: mixed, easy, medium or hard
+   - time to answer and time to vote, each of which can be unlimited
 4. **Each round**:
    - Players vote between 4 random categories. A tie is settled at random.
    - A random question from that category appears on the big screen and on every device, with a countdown.
    - A player who answers sees **Answer locked**.
    - The host presses **Reveal answer**: one point per correct answer, and the live leaderboard updates.
-5. The first player to reach the target wins and the podium is shown. The host can also end the game early.
+5. **The game ends** when someone reaches the point target, or after the last round, when the most points wins. Tied players share a place. The host can also end the game at any time.
+   - Without a timer, voting ends when everyone has voted or the host closes it, and answering ends when everyone has answered or the host reveals the answer.
 
 ## Architecture
 

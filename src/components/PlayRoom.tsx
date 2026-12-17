@@ -209,9 +209,12 @@ function PlayerStage({
       return (
         <div className="stack">
           <div className="row" style={{ justifyContent: "space-between" }}>
-            <h2 className="brand" style={{ fontSize: "1.6rem" }}>
-              Pick a category
-            </h2>
+            <div>
+              <RoundLabel state={state} />
+              <h2 className="brand" style={{ fontSize: "1.6rem" }}>
+                Pick a category
+              </h2>
+            </div>
             <Countdown
               size="sm"
               endsAt={state.phaseEndsAt}
@@ -263,9 +266,12 @@ function PlayerStage({
       return (
         <div className="stack">
           <div className="row" style={{ justifyContent: "space-between", flexWrap: "nowrap" }}>
-            <p className="small-question" style={{ textAlign: "left" }}>
-              {round.question}
-            </p>
+            <div>
+              <RoundLabel state={state} />
+              <p className="small-question" style={{ textAlign: "left" }}>
+                {round.question}
+              </p>
+            </div>
             <Countdown
               size="sm"
               endsAt={state.phaseEndsAt}
@@ -339,6 +345,15 @@ function PlayerStage({
     <div className="center-screen">
       <div className="spinner" />
     </div>
+  );
+}
+
+function RoundLabel({ state }: { state: GameState }) {
+  return (
+    <p className="muted" style={{ margin: "0 0 0.2rem", fontWeight: 800 }}>
+      Round {state.roundNo}
+      {state.settings.maxRounds > 0 ? ` of ${state.settings.maxRounds}` : ""}
+    </p>
   );
 }
 

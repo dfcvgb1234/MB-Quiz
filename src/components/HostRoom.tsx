@@ -13,9 +13,23 @@ import type { GameState } from "@/lib/game";
 import { readHostToken } from "@/lib/storage";
 import { useGame } from "@/lib/useGame";
 
-const TARGETS = [3, 5, 7, 10, 15, 20, 25, 30];
-const ROUND_SECONDS = [10, 15, 20, 30, 45, 60];
-const VOTE_SECONDS = [10, 15, 20, 30];
+// 0 means "no limit" for every one of these.
+const TARGETS = [0, 3, 5, 7, 10, 15, 20, 25, 30];
+const MAX_ROUNDS = [0, 3, 5, 10, 15, 20, 25, 30, 40, 50];
+const ROUND_SECONDS = [0, 10, 15, 20, 30, 45, 60];
+const VOTE_SECONDS = [0, 10, 15, 20, 30];
+
+const secondsLabel = (n: number) => (n === 0 ? "Unlimited" : `${n} seconds`);
+
+/** How the game ends, in words. */
+function endConditionText(s: { targetScore: number; maxRounds: number }): string {
+  if (s.targetScore > 0 && s.maxRounds > 0) {
+    return `First to ${s.targetScore} points, or most points after ${s.maxRounds} rounds.`;
+  }
+  if (s.targetScore > 0) return `First to ${s.targetScore} points wins.`;
+  if (s.maxRounds > 0) return `Most points after ${s.maxRounds} rounds wins.`;
+  return "No limit: the host ends the game whenever they like.";
+}
 const DIFFICULTY_LABELS: Record<string, string> = {
   any: "Mixed",
   easy: "Easy",
@@ -89,10 +103,15 @@ export function HostRoom({ code }: { code: string }) {
         </h1>
         {state.status !== "lobby" && (
           <div className="row">
-            <span className="chip">
-              🎯 First to {state.settings.targetScore}
-            </span>
-            {state.roundNo > 0 && <span className="chip">Round {state.roundNo}</span>}
+            {state.settings.targetScore > 0 && (
+              <span className="chip">🎯 First to {state.settings.targetScore}</span>
+            )}
+            {state.roundNo > 0 && (
+              <span className="chip">
+                Round {state.roundNo}
+                {state.settings.maxRounds > 0 ? ` of ${state.settings.maxRounds}` : ""}
+              </span>
+            )}
             <span className="host-code">
               Code <b>{state.code}</b>
             </span>
@@ -115,7 +134,9 @@ type Act = (url: string, data: unknown) => Promise<void>;
 type Action = (name: string, extra?: Record<string, unknown>) => Promise<void>;
 
 function Controls({ state, busy, action }: { state: GameState; busy: boolean; action: Action }) {
-  const someoneWon = state.players.some((p) => p.score >= state.settings.targetScore);
+  const target = state.settings.targetScore;
+  const gameOver =
+    state.isFinalRound || (target > 0 && state.players.some((p) => p.score >= target));
   switch (state.status) {
     case "lobby":
       return (
@@ -151,7 +172,7 @@ function Controls({ state, busy, action }: { state: GameState; busy: boolean; ac
         <>
           <EndButton busy={busy} action={action} />
           <button className="btn big" disabled={busy} onClick={() => action("next")}>
-            {someoneWon ? "Show the winner" : "Next round"}
+            {gameOver ? "Show the winner" : "Next round"}
           </button>
         </>
       );
@@ -288,7 +309,11 @@ function Stage({
           />
           {!revealed && (
             <p className="muted" style={{ fontSize: "1.3rem", fontWeight: 800, margin: 0 }}>
-              {state.status === "locked" ? "⏰ Time's up! " : ""}
+              {state.status === "locked"
+                ? round.answeredCount >= state.players.length
+                  ? "✅ Everyone has answered! "
+                  : "⏰ Time's up! "
+                : ""}
               {round.answeredCount} of {state.players.length} answered
             </p>
           )}
@@ -377,7 +402,23 @@ function Lobby({
             >
               {withValue(TARGETS, s.targetScore).map((n) => (
                 <option key={n} value={n}>
-                  {n}
+                  {n === 0 ? "No target" : n}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="field">
+            <label htmlFor="rounds">Number of rounds</label>
+            <select
+              id="rounds"
+              className="input"
+              value={s.maxRounds}
+              disabled={busy}
+              onChange={(e) => setSetting("maxRounds", Number(e.target.value))}
+            >
+              {withValue(MAX_ROUNDS, s.maxRounds).map((n) => (
+                <option key={n} value={n}>
+                  {n === 0 ? "Unlimited" : n}
                 </option>
               ))}
             </select>
@@ -409,7 +450,7 @@ function Lobby({
             >
               {withValue(ROUND_SECONDS, s.roundSeconds).map((n) => (
                 <option key={n} value={n}>
-                  {n} seconds
+                  {secondsLabel(n)}
                 </option>
               ))}
             </select>
@@ -425,15 +466,19 @@ function Lobby({
             >
               {withValue(VOTE_SECONDS, s.voteSeconds).map((n) => (
                 <option key={n} value={n}>
-                  {n} seconds
+                  {secondsLabel(n)}
                 </option>
               ))}
             </select>
           </div>
         </div>
+        <p style={{ margin: 0, fontWeight: 800 }}>{endConditionText(s)}</p>
         <p className="muted" style={{ margin: 0 }}>
           Each round the players vote on a category, then answer a question from the Open Trivia
           Database. One point per correct answer.
+          {s.voteSeconds === 0 || s.roundSeconds === 0
+            ? " Without a timer, a step ends when everyone is done or when you move on."
+            : ""}
         </p>
       </div>
     </section>
