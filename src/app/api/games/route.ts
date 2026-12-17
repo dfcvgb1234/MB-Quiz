@@ -1,0 +1,12 @@
+import { handle, json } from "@/lib/api";
+import { createGame } from "@/lib/game";
+import { clientKey, rateLimit } from "@/lib/rateLimit";
+
+export const dynamic = "force-dynamic";
+
+export async function POST(request: Request) {
+  if (!rateLimit(`create:${clientKey(request)}`, { limit: 20, windowMs: 60_000 })) {
+    return json({ error: "Too many new games, wait a minute" }, 429);
+  }
+  return handle(() => createGame());
+}
