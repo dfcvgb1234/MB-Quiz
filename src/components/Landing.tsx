@@ -3,11 +3,17 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { CodeForm } from "@/components/CodeForm";
+import { LanguageSwitch } from "@/components/LanguageSwitch";
 import { post } from "@/lib/client";
+import { dictionary, errorText } from "@/lib/i18n";
 import { writeHostToken } from "@/lib/storage";
+import { useDocumentLanguage, usePreferredLanguage } from "@/lib/usePreferredLanguage";
 
 export function Landing() {
   const router = useRouter();
+  const [language, setLanguage] = usePreferredLanguage();
+  const t = dictionary(language);
+  useDocumentLanguage(language);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -17,12 +23,12 @@ export function Landing() {
     try {
       const { code, hostToken } = await post<{ code: string; hostToken: string }>(
         "/api/games",
-        {},
+        { language },
       );
       writeHostToken(code, hostToken);
       router.push(`/host/${code}`);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not create a game");
+      setError(e instanceof Error ? e.message : t.couldNotCreate);
       setBusy(false);
     }
   };
@@ -32,21 +38,24 @@ export function Landing() {
       <h1 className="brand">
         MB <span>Quiz</span>
       </h1>
-      <p className="tagline">Live trivia for the whole room.</p>
+      <p className="tagline">{t.tagline}</p>
+      <div className="lang-row">
+        <LanguageSwitch value={language} onChange={setLanguage} label={t.language} />
+      </div>
       <div className="landing-grid">
         <section className="card stack">
-          <h2>Join a game</h2>
-          <CodeForm />
+          <h2>{t.joinAGame}</h2>
+          <CodeForm t={t} />
         </section>
         <section className="card stack">
-          <h2>Host a game</h2>
+          <h2>{t.hostAGame}</h2>
           <p className="muted" style={{ margin: 0 }}>
-            Open this on the big screen. Players join with the code from their phone or laptop.
+            {t.hostIntro}
           </p>
           <button className="btn big" onClick={host} disabled={busy}>
-            {busy ? "Creating…" : "Host a game"}
+            {busy ? t.creating : t.hostAGame}
           </button>
-          {error && <p className="error">{error}</p>}
+          {error && <p className="error">{errorText(language, error)}</p>}
         </section>
       </div>
     </main>

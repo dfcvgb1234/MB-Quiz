@@ -8,6 +8,7 @@
 | --- | --- | --- |
 | `DATABASE_URL` | Yes | Postgres connection string. Without it the app falls back to in-memory PGlite, which does not work on serverless. |
 | `DATABASE_URL_UNPOOLED` | Optional | Used for migrations if present. |
+| `ANTHROPIC_API_KEY` | For Danish | Claude API key, used to translate questions in games set to Danish. Without it, those questions stay in English. |
 | `OPENTDB_MOCK` | No | `1` serves placeholder questions (local testing only). |
 
 Games expire after 8 hours.

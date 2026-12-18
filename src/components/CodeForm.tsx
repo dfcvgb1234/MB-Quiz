@@ -2,8 +2,9 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import type { Dictionary } from "@/lib/i18n";
 
-export function CodeForm({ initialCode = "" }: { initialCode?: string }) {
+export function CodeForm({ t, initialCode = "" }: { t: Dictionary; initialCode?: string }) {
   const router = useRouter();
   const [code, setCode] = useState(initialCode.replace(/\D/g, "").slice(0, 6));
   return (
@@ -15,7 +16,7 @@ export function CodeForm({ initialCode = "" }: { initialCode?: string }) {
       }}
     >
       <div className="field">
-        <label htmlFor="code">Game code</label>
+        <label htmlFor="code">{t.gameCode}</label>
         <input
           id="code"
           className="input code"
@@ -27,7 +28,7 @@ export function CodeForm({ initialCode = "" }: { initialCode?: string }) {
         />
       </div>
       <button className="btn big" disabled={code.length !== 6}>
-        Join
+        {t.join}
       </button>
     </form>
   );

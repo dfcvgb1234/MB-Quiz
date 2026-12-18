@@ -9,9 +9,12 @@ import { Leaderboard } from "@/components/Leaderboard";
 import { Podium } from "@/components/Podium";
 import { QrCode } from "@/components/QrCode";
 import { post } from "@/lib/client";
+import { LanguageSwitch } from "@/components/LanguageSwitch";
 import type { GameState } from "@/lib/game";
+import { categoryLabel, dictionary, errorText, type Dictionary } from "@/lib/i18n";
 import { readHostToken } from "@/lib/storage";
 import { useGame } from "@/lib/useGame";
+import { useDocumentLanguage, usePreferredLanguage } from "@/lib/usePreferredLanguage";
 
 // 0 means "no limit" for every one of these.
 const TARGETS = [0, 3, 5, 7, 10, 15, 20, 25, 30];
@@ -19,23 +22,17 @@ const MAX_ROUNDS = [0, 3, 5, 10, 15, 20, 25, 30, 40, 50];
 const ROUND_SECONDS = [0, 10, 15, 20, 30, 45, 60];
 const VOTE_SECONDS = [0, 10, 15, 20, 30];
 
-const secondsLabel = (n: number) => (n === 0 ? "Unlimited" : `${n} seconds`);
+const DIFFICULTY_VALUES = ["any", "easy", "medium", "hard"];
+
+const secondsLabel = (t: Dictionary, n: number) => (n === 0 ? t.unlimited : t.seconds(n));
 
 /** How the game ends, in words. */
-function endConditionText(s: { targetScore: number; maxRounds: number }): string {
-  if (s.targetScore > 0 && s.maxRounds > 0) {
-    return `First to ${s.targetScore} points, or most points after ${s.maxRounds} rounds.`;
-  }
-  if (s.targetScore > 0) return `First to ${s.targetScore} points wins.`;
-  if (s.maxRounds > 0) return `Most points after ${s.maxRounds} rounds wins.`;
-  return "No limit: the host ends the game whenever they like.";
+function endConditionText(t: Dictionary, s: { targetScore: number; maxRounds: number }): string {
+  if (s.targetScore > 0 && s.maxRounds > 0) return t.endTargetAndRounds(s.targetScore, s.maxRounds);
+  if (s.targetScore > 0) return t.endTarget(s.targetScore);
+  if (s.maxRounds > 0) return t.endRounds(s.maxRounds);
+  return t.endNone;
 }
-const DIFFICULTY_LABELS: Record<string, string> = {
-  any: "Mixed",
-  easy: "Easy",
-  medium: "Medium",
-  hard: "Hard",
-};
 
 export function HostRoom({ code }: { code: string }) {
   use(browser("The host token is kept in this browser's localStorage."));
@@ -43,6 +40,11 @@ export function HostRoom({ code }: { code: string }) {
   const { state, notFound, offline, clockOffset, refresh } = useGame(code, { hostToken });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Before the game has loaded, use this browser's language.
+  const [preferred] = usePreferredLanguage();
+  const language = state?.settings.language ?? preferred;
+  const t = dictionary(language);
+  useDocumentLanguage(language);
 
   const act = async (url: string, data: unknown) => {
     setBusy(true);
@@ -51,7 +53,7 @@ export function HostRoom({ code }: { code: string }) {
       await post(url, data, { hostToken });
       await refresh();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Something went wrong");
+      setError(e instanceof Error ? e.message : t.somethingWrong);
     } finally {
       setBusy(false);
     }
@@ -63,10 +65,10 @@ export function HostRoom({ code }: { code: string }) {
     return (
       <main className="center-screen">
         <div className="card stack">
-          <h2>Game {code} was not found</h2>
-          <p className="muted">It may have ended or expired.</p>
+          <h2>{t.gameNotFoundTitle(code)}</h2>
+          <p className="muted">{t.gameMayHaveEnded}</p>
           <Link className="btn" href="/">
-            Back to start
+            {t.backToStart}
           </Link>
         </div>
       </main>
@@ -83,10 +85,10 @@ export function HostRoom({ code }: { code: string }) {
     return (
       <main className="center-screen">
         <div className="card stack">
-          <h2>This screen is not the host of game {code}</h2>
-          <p className="muted">Only the browser that created the game can run it.</p>
+          <h2>{t.notHostTitle(code)}</h2>
+          <p className="muted">{t.notHostBody}</p>
           <Link className="btn" href={`/play/${code}`}>
-            Join as a player instead
+            {t.joinAsPlayer}
           </Link>
         </div>
       </main>
@@ -104,28 +106,25 @@ export function HostRoom({ code }: { code: string }) {
         {state.status !== "lobby" && (
           <div className="row">
             {state.settings.targetScore > 0 && (
-              <span className="chip">🎯 First to {state.settings.targetScore}</span>
+              <span className="chip">🎯 {t.firstTo(state.settings.targetScore)}</span>
             )}
             {state.roundNo > 0 && (
-              <span className="chip">
-                Round {state.roundNo}
-                {state.settings.maxRounds > 0 ? ` of ${state.settings.maxRounds}` : ""}
-              </span>
+              <span className="chip">{t.roundOf(state.roundNo, state.settings.maxRounds)}</span>
             )}
             <span className="host-code">
-              Code <b>{state.code}</b>
+              {t.code} <b>{state.code}</b>
             </span>
           </div>
         )}
       </header>
 
-      <Stage state={state} clockOffset={clockOffset} busy={busy} act={act} action={action} />
+      <Stage state={state} t={t} clockOffset={clockOffset} busy={busy} act={act} action={action} />
 
       <footer className="host-controls">
-        {shownError && <p className="error">{shownError}</p>}
-        <Controls state={state} busy={busy} action={action} />
+        {shownError && <p className="error">{errorText(language, shownError)}</p>}
+        <Controls state={state} t={t} busy={busy} action={action} />
       </footer>
-      {offline && <div className="offline">Reconnecting…</div>}
+      {offline && <div className="offline">{t.reconnecting}</div>}
     </main>
   );
 }
@@ -133,7 +132,17 @@ export function HostRoom({ code }: { code: string }) {
 type Act = (url: string, data: unknown) => Promise<void>;
 type Action = (name: string, extra?: Record<string, unknown>) => Promise<void>;
 
-function Controls({ state, busy, action }: { state: GameState; busy: boolean; action: Action }) {
+function Controls({
+  state,
+  t,
+  busy,
+  action,
+}: {
+  state: GameState;
+  t: Dictionary;
+  busy: boolean;
+  action: Action;
+}) {
   const target = state.settings.targetScore;
   const gameOver =
     state.isFinalRound || (target > 0 && state.players.some((p) => p.score >= target));
@@ -145,15 +154,15 @@ function Controls({ state, busy, action }: { state: GameState; busy: boolean; ac
           disabled={busy || state.players.length === 0}
           onClick={() => action("start")}
         >
-          {state.players.length === 0 ? "Waiting for players…" : "Start game"}
+          {state.players.length === 0 ? t.waitingForPlayers : t.startGame}
         </button>
       );
     case "voting":
       return (
         <>
-          <EndButton busy={busy} action={action} />
+          <EndButton t={t} busy={busy} action={action} />
           <button className="btn big" disabled={busy} onClick={() => action("close-voting")}>
-            Close voting
+            {t.closeVoting}
           </button>
         </>
       );
@@ -161,25 +170,25 @@ function Controls({ state, busy, action }: { state: GameState; busy: boolean; ac
     case "locked":
       return (
         <>
-          <EndButton busy={busy} action={action} />
+          <EndButton t={t} busy={busy} action={action} />
           <button className="btn big" disabled={busy} onClick={() => action("reveal")}>
-            Reveal answer
+            {t.revealAnswer}
           </button>
         </>
       );
     case "revealed":
       return (
         <>
-          <EndButton busy={busy} action={action} />
+          <EndButton t={t} busy={busy} action={action} />
           <button className="btn big" disabled={busy} onClick={() => action("next")}>
-            {gameOver ? "Show the winner" : "Next round"}
+            {gameOver ? t.showWinner : t.nextRound}
           </button>
         </>
       );
     case "finished":
       return (
         <Link className="btn big" href="/">
-          New game
+          {t.newGame}
         </Link>
       );
     default:
@@ -187,28 +196,30 @@ function Controls({ state, busy, action }: { state: GameState; busy: boolean; ac
   }
 }
 
-function EndButton({ busy, action }: { busy: boolean; action: Action }) {
+function EndButton({ t, busy, action }: { t: Dictionary; busy: boolean; action: Action }) {
   return (
     <button
       className="btn ghost"
       disabled={busy}
       onClick={() => {
-        if (confirm("End the game now and show the final results?")) void action("end");
+        if (confirm(t.confirmEnd)) void action("end");
       }}
     >
-      End game
+      {t.endGame}
     </button>
   );
 }
 
 function Stage({
   state,
+  t,
   clockOffset,
   busy,
   act,
   action,
 }: {
   state: GameState;
+  t: Dictionary;
   clockOffset: number;
   busy: boolean;
   act: Act;
@@ -216,18 +227,19 @@ function Stage({
 }) {
   const round = state.round;
   const target = state.settings.targetScore;
+  const language = state.settings.language;
 
   if (state.status === "lobby") {
-    return <Lobby state={state} busy={busy} act={act} action={action} />;
+    return <Lobby state={state} t={t} busy={busy} act={act} action={action} />;
   }
 
   if (state.status === "finished") {
     return (
       <section className="stage">
         <h2 className="stage-title" style={{ textAlign: "center" }}>
-          🏆 Final results
+          🏆 {t.finalResults}
         </h2>
-        <Podium players={state.players} />
+        <Podium players={state.players} t={t} />
         <div className="card" style={{ maxWidth: 720, width: "100%", margin: "0 auto" }}>
           <Leaderboard players={state.players} target={target} limit={50} />
         </div>
@@ -240,7 +252,7 @@ function Stage({
     return (
       <section className="stage">
         <div className="stage-head">
-          <h2 className="stage-title">Vote for the next category</h2>
+          <h2 className="stage-title">{t.voteNextCategory}</h2>
           <Countdown
             endsAt={state.phaseEndsAt}
             clockOffset={clockOffset}
@@ -251,13 +263,13 @@ function Stage({
           {round.categoryOptions.map((c) => (
             <div key={c.id} className="category">
               <span className="fill" style={{ width: `${(c.votes / max) * 100}%` }} />
-              <span>{c.name}</span>
+              <span>{categoryLabel(language, c.id, c.name)}</span>
               <span className="votes">{c.votes}</span>
             </div>
           ))}
         </div>
         <p className="muted" style={{ fontSize: "1.3rem", fontWeight: 800, margin: 0 }}>
-          {round.votesCast} of {state.players.length} voted · ties are settled at random
+          {t.votedOf(round.votesCast, state.players.length)}
         </p>
       </section>
     );
@@ -268,9 +280,11 @@ function Stage({
       <section className="center-screen">
         <div className="stack" style={{ justifyItems: "center" }}>
           <p className="muted" style={{ fontSize: "1.4rem", fontWeight: 800, margin: 0 }}>
-            The room picked
+            {t.roomPicked}
           </p>
-          <h2 className="stage-title">{round?.categoryName ?? "…"}</h2>
+          <h2 className="stage-title">
+            {round?.categoryName ? categoryLabel(language, round.categoryId, round.categoryName) : "…"}
+          </h2>
           <div className="spinner" />
         </div>
       </section>
@@ -284,10 +298,12 @@ function Stage({
         <div className="stage">
           <div className="stage-head">
             <div className="row">
-              <span className="chip">{round.categoryName}</span>
+              <span className="chip">
+                {categoryLabel(language, round.categoryId, round.categoryName)}
+              </span>
               {round.difficulty && (
                 <span className={`chip diff-${round.difficulty}`}>
-                  {DIFFICULTY_LABELS[round.difficulty] ?? round.difficulty}
+                  {t.difficulties[round.difficulty] ?? round.difficulty}
                 </span>
               )}
             </div>
@@ -311,15 +327,15 @@ function Stage({
             <p className="muted" style={{ fontSize: "1.3rem", fontWeight: 800, margin: 0 }}>
               {state.status === "locked"
                 ? round.answeredCount >= state.players.length
-                  ? "✅ Everyone has answered! "
-                  : "⏰ Time's up! "
+                  ? `✅ ${t.everyoneAnswered} `
+                  : `⏰ ${t.timesUp} `
                 : ""}
-              {round.answeredCount} of {state.players.length} answered
+              {t.answeredOf(round.answeredCount, state.players.length)}
             </p>
           )}
         </div>
         <aside className="card">
-          <h2>Leaderboard</h2>
+          <h2>{t.leaderboard}</h2>
           <Leaderboard players={state.players} target={target} />
         </aside>
       </section>
@@ -335,11 +351,13 @@ function Stage({
 
 function Lobby({
   state,
+  t,
   busy,
   act,
   action,
 }: {
   state: GameState;
+  t: Dictionary;
   busy: boolean;
   act: Act;
   action: Action;
@@ -357,26 +375,26 @@ function Lobby({
           <QrCode text={`${origin}/play/${state.code}`} />
           <div className="stack" style={{ gap: "0.4rem" }}>
             <p className="muted" style={{ fontSize: "1.3rem", fontWeight: 800, margin: 0 }}>
-              Join at <b style={{ color: "var(--navy)" }}>{host}</b> with code
+              {t.joinAt} <b style={{ color: "var(--navy)" }}>{host}</b> {t.withCode}
             </p>
             <div className="big-code">{state.code}</div>
-            <p className="muted" style={{ margin: 0 }}>Or scan the QR code with your phone.</p>
+            <p className="muted" style={{ margin: 0 }}>{t.orScan}</p>
           </div>
         </div>
         <div className="card">
           <h2>
-            Players <span className="muted">({state.players.length})</span>
+            {t.players} <span className="muted">({state.players.length})</span>
           </h2>
           {state.players.length === 0 ? (
-            <p className="muted">Waiting for players to join…</p>
+            <p className="muted">{t.waitingForPlayersToJoin}</p>
           ) : (
             <div className="players">
               {state.players.map((p) => (
                 <span key={p.id} className="chip">
                   {p.name}
                   <button
-                    aria-label={`Remove ${p.name}`}
-                    title="Remove player"
+                    aria-label={t.removeName(p.name)}
+                    title={t.removePlayer}
                     disabled={busy}
                     onClick={() => action("kick", { playerId: p.id })}
                   >
@@ -389,10 +407,19 @@ function Lobby({
         </div>
       </div>
       <div className="card stack">
-        <h2>Game settings</h2>
+        <h2>{t.gameSettings}</h2>
+        <div className="field">
+          <span className="label">{t.language}</span>
+          <LanguageSwitch
+            value={s.language}
+            onChange={(language) => setSetting("language", language)}
+            label={t.language}
+            disabled={busy}
+          />
+        </div>
         <div className="settings">
           <div className="field">
-            <label htmlFor="target">Points to win</label>
+            <label htmlFor="target">{t.pointsToWin}</label>
             <select
               id="target"
               className="input"
@@ -402,13 +429,13 @@ function Lobby({
             >
               {withValue(TARGETS, s.targetScore).map((n) => (
                 <option key={n} value={n}>
-                  {n === 0 ? "No target" : n}
+                  {n === 0 ? t.noTarget : n}
                 </option>
               ))}
             </select>
           </div>
           <div className="field">
-            <label htmlFor="rounds">Number of rounds</label>
+            <label htmlFor="rounds">{t.numberOfRounds}</label>
             <select
               id="rounds"
               className="input"
@@ -418,13 +445,13 @@ function Lobby({
             >
               {withValue(MAX_ROUNDS, s.maxRounds).map((n) => (
                 <option key={n} value={n}>
-                  {n === 0 ? "Unlimited" : n}
+                  {n === 0 ? t.unlimited : n}
                 </option>
               ))}
             </select>
           </div>
           <div className="field">
-            <label htmlFor="difficulty">Difficulty</label>
+            <label htmlFor="difficulty">{t.difficulty}</label>
             <select
               id="difficulty"
               className="input"
@@ -432,15 +459,15 @@ function Lobby({
               disabled={busy}
               onChange={(e) => setSetting("difficulty", e.target.value)}
             >
-              {Object.entries(DIFFICULTY_LABELS).map(([value, label]) => (
+              {DIFFICULTY_VALUES.map((value) => (
                 <option key={value} value={value}>
-                  {label}
+                  {t.difficulties[value]}
                 </option>
               ))}
             </select>
           </div>
           <div className="field">
-            <label htmlFor="round">Time to answer</label>
+            <label htmlFor="round">{t.timeToAnswer}</label>
             <select
               id="round"
               className="input"
@@ -450,13 +477,13 @@ function Lobby({
             >
               {withValue(ROUND_SECONDS, s.roundSeconds).map((n) => (
                 <option key={n} value={n}>
-                  {secondsLabel(n)}
+                  {secondsLabel(t, n)}
                 </option>
               ))}
             </select>
           </div>
           <div className="field">
-            <label htmlFor="vote">Time to vote</label>
+            <label htmlFor="vote">{t.timeToVote}</label>
             <select
               id="vote"
               className="input"
@@ -466,20 +493,22 @@ function Lobby({
             >
               {withValue(VOTE_SECONDS, s.voteSeconds).map((n) => (
                 <option key={n} value={n}>
-                  {secondsLabel(n)}
+                  {secondsLabel(t, n)}
                 </option>
               ))}
             </select>
           </div>
         </div>
-        <p style={{ margin: 0, fontWeight: 800 }}>{endConditionText(s)}</p>
+        <p style={{ margin: 0, fontWeight: 800 }}>{endConditionText(t, s)}</p>
         <p className="muted" style={{ margin: 0 }}>
-          Each round the players vote on a category, then answer a question from the Open Trivia
-          Database. One point per correct answer.
-          {s.voteSeconds === 0 || s.roundSeconds === 0
-            ? " Without a timer, a step ends when everyone is done or when you move on."
-            : ""}
+          {t.howItWorks}
+          {s.voteSeconds === 0 || s.roundSeconds === 0 ? t.noTimerNote : ""}
         </p>
+        {s.language !== "en" && (
+          <p className="muted" style={{ margin: 0 }}>
+            {t.languageNote}
+          </p>
+        )}
       </div>
     </section>
   );
