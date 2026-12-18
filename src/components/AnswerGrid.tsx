@@ -1,4 +1,4 @@
-export const SHAPES = ["▲", "◆", "●", "■"];
+export const LETTERS = ["A", "B", "C", "D"];
 
 export function AnswerGrid({
   answers,
@@ -21,7 +21,6 @@ export function AnswerGrid({
       {answers.map((text, i) => {
         const cls = [
           "answer",
-          `a${i % 4}`,
           revealed && i === correctIndex ? "correct" : "",
           revealed && i !== correctIndex ? "dim" : "",
           selectedIndex === i ? "selected" : "",
@@ -30,10 +29,10 @@ export function AnswerGrid({
           .join(" ");
         const content = (
           <>
-            <span className="shape" aria-hidden>
-              {SHAPES[i % 4]}
+            <span className="badge" aria-hidden>
+              {LETTERS[i] ?? i + 1}
             </span>
-            <span>{text}</span>
+            <span className="text">{text}</span>
             {counts && <span className="count">{counts[i] ?? 0}</span>}
           </>
         );
