@@ -179,7 +179,8 @@ a.btn {
   gap: 0.35rem;
 }
 
-.field label {
+.field label,
+.field .label {
   font-weight: 800;
   font-size: 0.9rem;
   color: var(--navy-2);
@@ -846,4 +847,41 @@ a.btn {
   to {
     transform: scaleY(1);
   }
+}
+
+.lang-switch {
+  display: inline-flex;
+  justify-self: start;
+  gap: 0.25rem;
+  padding: 0.25rem;
+  border-radius: 999px;
+  background: #fff;
+  box-shadow: 0 2px 0 rgba(11, 42, 74, 0.1);
+}
+
+.lang-switch button {
+  border: 0;
+  border-radius: 999px;
+  padding: 0.35rem 0.9rem;
+  background: transparent;
+  font: inherit;
+  font-weight: 800;
+  font-size: 0.95rem;
+  color: inherit;
+  cursor: pointer;
+}
+
+.lang-switch button.active {
+  background: var(--navy);
+  color: #fff;
+}
+
+.lang-switch button:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.lang-row {
+  display: flex;
+  justify-content: center;
 }

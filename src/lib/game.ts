@@ -1,5 +1,6 @@
 import { after } from "next/server";
 import { sql } from "@/lib/db";
+import { isLanguage, type Language } from "@/lib/i18n";
 import { newGameCode, newId, newToken, randomIndex, shuffle } from "@/lib/ids";
 import {
   CATEGORIES,
@@ -10,6 +11,7 @@ import {
   type Category,
   type Difficulty,
 } from "@/lib/opentdb";
+import { translateQuestion } from "@/lib/translate";
 
 /** lobby → voting → loading → question → locked → revealed → voting … → finished */
 export type Status =
@@ -51,6 +53,7 @@ type GameRow = {
   target_score: number;
   max_rounds: number;
   difficulty: Difficulty;
+  language: Language;
   round_seconds: number;
   vote_seconds: number;
   opentdb_token: string | null;
@@ -94,6 +97,8 @@ export type GameState = {
     /** 0 = unlimited rounds. */
     maxRounds: number;
     difficulty: Difficulty;
+    /** Language of every screen in this game, questions included. */
+    language: Language;
     roundSeconds: number;
     voteSeconds: number;
   };
@@ -203,7 +208,10 @@ async function playerCount(gameId: string): Promise<number> {
 
 // ---------- create / join / settings ----------
 
-export async function createGame(): Promise<{ code: string; hostToken: string }> {
+export async function createGame(
+  rawLanguage?: unknown,
+): Promise<{ code: string; hostToken: string }> {
+  const language: Language = isLanguage(rawLanguage) ? rawLanguage : "en";
   const token = await requestToken();
   for (let attempt = 0; attempt < 8; attempt++) {
     const code = newGameCode();
@@ -212,9 +220,9 @@ export async function createGame(): Promise<{ code: string; hostToken: string }>
     // Reuse a code only once its old game has expired.
     await sql("delete from games where code = $1 and created_at < $2", [code, cutoff]);
     const rows = await sql<{ code: string }>(
-      `insert into games (id, code, host_token, opentdb_token)
-       values ($1, $2, $3, $4) on conflict (code) do nothing returning code`,
-      [newId(), code, hostToken, token],
+      `insert into games (id, code, host_token, opentdb_token, language)
+       values ($1, $2, $3, $4, $5) on conflict (code) do nothing returning code`,
+      [newId(), code, hostToken, token, language],
     );
     if (rows.length > 0) return { code, hostToken };
   }
@@ -261,15 +269,25 @@ export async function updateSettings(
   const difficulty = DIFFICULTIES.includes(patch.difficulty as Difficulty)
     ? (patch.difficulty as Difficulty)
     : undefined;
+  const language = isLanguage(patch.language) ? patch.language : undefined;
   await sql(
     `update games set
        target_score = coalesce($2, target_score),
        round_seconds = coalesce($3, round_seconds),
        vote_seconds = coalesce($4, vote_seconds),
        difficulty = coalesce($5, difficulty),
-       max_rounds = coalesce($6, max_rounds)
+       max_rounds = coalesce($6, max_rounds),
+       language = coalesce($7, language)
      where id = $1`,
-    [game.id, target ?? null, round ?? null, vote ?? null, difficulty ?? null, maxRounds ?? null],
+    [
+      game.id,
+      target ?? null,
+      round ?? null,
+      vote ?? null,
+      difficulty ?? null,
+      maxRounds ?? null,
+      language ?? null,
+    ],
   );
 }
 
@@ -363,10 +381,21 @@ async function loadQuestion(game: GameRow): Promise<void> {
     });
     const answers =
       q.type === "boolean" ? ["True", "False"] : shuffle([q.correct, ...q.incorrect]);
+    const correctIndex = answers.indexOf(q.correct);
+    // Translated answers keep their order, so the correct index still holds.
+    // If translation is unavailable, the round goes ahead in English.
+    const translated = await translateQuestion(q, answers, game.language);
     await sql(
       `update rounds set question = $2, question_type = $3, difficulty = $4,
          answers = $5, correct_index = $6 where id = $1`,
-      [round.id, q.question, q.type, q.difficulty, JSON.stringify(answers), answers.indexOf(q.correct)],
+      [
+        round.id,
+        translated?.question ?? q.question,
+        q.type,
+        q.difficulty,
+        JSON.stringify(translated?.answers ?? answers),
+        correctIndex,
+      ],
     );
     const start = Date.now();
     await sql(
@@ -614,6 +643,7 @@ export async function getState(
       targetScore: game.target_score,
       maxRounds: game.max_rounds,
       difficulty: game.difficulty,
+      language: isLanguage(game.language) ? game.language : "en",
       roundSeconds: game.round_seconds,
       voteSeconds: game.vote_seconds,
     },

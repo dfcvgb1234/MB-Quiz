@@ -8,8 +8,10 @@ import { Countdown } from "@/components/Countdown";
 import { Leaderboard } from "@/components/Leaderboard";
 import { post } from "@/lib/client";
 import type { GameState } from "@/lib/game";
+import { categoryLabel, dictionary, errorText, type Dictionary } from "@/lib/i18n";
 import { clearPlayer, readPlayer, writePlayer, type StoredPlayer } from "@/lib/storage";
 import { useGame } from "@/lib/useGame";
+import { useDocumentLanguage, usePreferredLanguage } from "@/lib/usePreferredLanguage";
 
 export function PlayRoom({ code }: { code: string }) {
   use(browser("The player token is kept in this browser's localStorage."));
@@ -17,6 +19,12 @@ export function PlayRoom({ code }: { code: string }) {
   const { state, fresh, notFound, offline, clockOffset, refresh } = useGame(code, {
     playerToken: player?.token,
   });
+
+  // Before the game has loaded, use this browser's language.
+  const [preferred] = usePreferredLanguage();
+  const language = state?.settings.language ?? preferred;
+  const t = dictionary(language);
+  useDocumentLanguage(language);
 
   // The stored token no longer matches a player (removed by the host): join again.
   const lost = Boolean(player && state && fresh && !state.me);
@@ -31,10 +39,10 @@ export function PlayRoom({ code }: { code: string }) {
         <div className="play-main">
           <div className="card status-card">
             <div className="emoji">🤷</div>
-            <p className="big">No game with code {code}</p>
-            <p className="muted">Check the code on the big screen.</p>
+            <p className="big">{t.noGameWithCode(code)}</p>
+            <p className="muted">{t.checkCode}</p>
             <Link className="btn" href="/join">
-              Try another code
+              {t.tryAnotherCode}
             </Link>
           </div>
         </div>
@@ -65,14 +73,16 @@ export function PlayRoom({ code }: { code: string }) {
         <div className="play-main">
           {state.status === "finished" ? (
             <div className="card status-card">
-              <p className="big">This game has ended</p>
+              <p className="big">{t.gameEnded}</p>
               <Link className="btn" href="/">
-                Back to start
+                {t.backToStart}
               </Link>
             </div>
           ) : (
             <JoinForm
               code={code}
+              t={t}
+              language={language}
               onJoined={(p) => {
                 writePlayer(code, p);
                 setPlayer(p);
@@ -87,16 +97,22 @@ export function PlayRoom({ code }: { code: string }) {
 
   return (
     <main className="play">
-      <TopBar me={state.me} />
+      <TopBar me={state.me} t={t} />
       <div className="play-main">
-        <PlayerStage state={state} token={player.token} clockOffset={clockOffset} refresh={refresh} />
+        <PlayerStage
+          state={state}
+          t={t}
+          token={player.token}
+          clockOffset={clockOffset}
+          refresh={refresh}
+        />
       </div>
-      {offline && <div className="offline">Reconnecting…</div>}
+      {offline && <div className="offline">{t.reconnecting}</div>}
     </main>
   );
 }
 
-function TopBar({ me }: { me?: GameState["me"] }) {
+function TopBar({ me, t }: { me?: GameState["me"]; t?: Dictionary }) {
   return (
     <header className="play-top">
       <span className="brand">
@@ -104,7 +120,7 @@ function TopBar({ me }: { me?: GameState["me"] }) {
       </span>
       {me && (
         <span className="chip">
-          {me.name} · {me.score} pts
+          {me.name} · {t ? t.pts(me.score) : me.score}
         </span>
       )}
     </header>
@@ -113,9 +129,13 @@ function TopBar({ me }: { me?: GameState["me"] }) {
 
 function JoinForm({
   code,
+  t,
+  language,
   onJoined,
 }: {
   code: string;
+  t: Dictionary;
+  language: GameState["settings"]["language"];
   onJoined: (p: StoredPlayer) => void;
 }) {
   const [name, setName] = useState("");
@@ -135,46 +155,49 @@ function JoinForm({
           );
           onJoined(res);
         } catch (err) {
-          setError(err instanceof Error ? err.message : "Could not join");
+          setError(err instanceof Error ? err.message : t.couldNotJoin);
           setBusy(false);
         }
       }}
     >
-      <h2>Join game {code}</h2>
+      <h2>{t.joinGame(code)}</h2>
       <div className="field">
-        <label htmlFor="name">Your name</label>
+        <label htmlFor="name">{t.yourName}</label>
         <input
           id="name"
           className="input"
           maxLength={20}
           autoComplete="nickname"
-          placeholder="e.g. Quiz Wizard"
+          placeholder={t.namePlaceholder}
           value={name}
           onChange={(e) => setName(e.target.value)}
           autoFocus
         />
       </div>
       <button className="btn big" disabled={busy || !name.trim()}>
-        {busy ? "Joining…" : "Let's play"}
+        {busy ? t.joining : t.letsPlay}
       </button>
-      {error && <p className="error">{error}</p>}
+      {error && <p className="error">{errorText(language, error)}</p>}
     </form>
   );
 }
 
 function PlayerStage({
   state,
+  t,
   token,
   clockOffset,
   refresh,
 }: {
   state: GameState;
+  t: Dictionary;
   token: string;
   clockOffset: number;
   refresh: () => Promise<void>;
 }) {
   const me = state.me!;
   const round = state.round;
+  const language = state.settings.language;
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
 
@@ -184,7 +207,7 @@ function PlayerStage({
     try {
       await post(url, data, { playerToken: token });
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Something went wrong");
+      setError(e instanceof Error ? e.message : t.somethingWrong);
     } finally {
       await refresh();
       setPending(false);
@@ -196,11 +219,9 @@ function PlayerStage({
       return (
         <div className="card status-card">
           <div className="emoji">🎉</div>
-          <p className="big">You&apos;re in, {me.name}!</p>
-          <p className="muted">Look at the big screen. The game starts soon.</p>
-          <p className="muted">
-            {state.players.length} {state.players.length === 1 ? "player has" : "players have"} joined
-          </p>
+          <p className="big">{t.youreIn(me.name)}</p>
+          <p className="muted">{t.lookAtScreen}</p>
+          <p className="muted">{t.playersJoined(state.players.length)}</p>
         </div>
       );
 
@@ -210,9 +231,9 @@ function PlayerStage({
         <div className="stack">
           <div className="row" style={{ justifyContent: "space-between" }}>
             <div>
-              <RoundLabel state={state} />
+              <RoundLabel state={state} t={t} />
               <h2 className="brand" style={{ fontSize: "1.6rem" }}>
-                Pick a category
+                {t.pickCategory}
               </h2>
             </div>
             <Countdown
@@ -230,15 +251,15 @@ function PlayerStage({
                 disabled={pending}
                 onClick={() => send(`/api/games/${state.code}/vote`, { categoryId: c.id })}
               >
-                <span>{c.name}</span>
-                {me.votedCategoryId === c.id && <span aria-label="your vote">✓</span>}
+                <span>{categoryLabel(language, c.id, c.name)}</span>
+                {me.votedCategoryId === c.id && <span aria-label={t.yourVote}>✓</span>}
               </button>
             ))}
           </div>
           <p className="muted" style={{ textAlign: "center", margin: 0 }}>
-            {me.votedCategoryId ? "Vote saved. You can still change it." : "Tap to vote."}
+            {me.votedCategoryId ? t.voteSaved : t.tapToVote}
           </p>
-          {error && <p className="error">{error}</p>}
+          {error && <p className="error">{errorText(language, error)}</p>}
         </div>
       );
 
@@ -246,20 +267,24 @@ function PlayerStage({
       return (
         <div className="card status-card">
           <div className="spinner" />
-          <p className="big">{round?.categoryName ?? "Get ready"}</p>
-          <p className="muted">Getting the question…</p>
+          <p className="big">
+            {round?.categoryName
+              ? categoryLabel(language, round.categoryId, round.categoryName)
+              : t.getReady}
+          </p>
+          <p className="muted">{t.gettingQuestion}</p>
         </div>
       );
 
     case "question":
     case "locked":
-      if (me.answered) return <AnswerLocked />;
+      if (me.answered) return <AnswerLocked t={t} />;
       if (state.status === "locked" || !round?.answers) {
         return (
           <div className="card status-card">
             <div className="emoji">⏰</div>
-            <p className="big">Time&apos;s up!</p>
-            <p className="muted">Wait for the answer on the big screen.</p>
+            <p className="big">{t.timesUp}</p>
+            <p className="muted">{t.waitForAnswer}</p>
           </div>
         );
       }
@@ -267,7 +292,7 @@ function PlayerStage({
         <div className="stack">
           <div className="row" style={{ justifyContent: "space-between", flexWrap: "nowrap" }}>
             <div>
-              <RoundLabel state={state} />
+              <RoundLabel state={state} t={t} />
               <p className="small-question" style={{ textAlign: "left" }}>
                 {round.question}
               </p>
@@ -284,7 +309,7 @@ function PlayerStage({
             disabled={pending}
             onPick={(i) => send(`/api/games/${state.code}/answer`, { answerIndex: i })}
           />
-          {error && <p className="error">{error}</p>}
+          {error && <p className="error">{errorText(language, error)}</p>}
         </div>
       );
 
@@ -297,15 +322,15 @@ function PlayerStage({
           <div className={`card status-card ${tone}`}>
             <div className="emoji">{me.correct ? "✅" : me.answerIndex == null ? "😶" : "❌"}</div>
             <p className="big">
-              {me.correct ? "Correct! +1" : me.answerIndex == null ? "No answer" : "Not this time"}
+              {me.correct ? t.correctPlusOne : me.answerIndex == null ? t.noAnswer : t.notThisTime}
             </p>
             {correctText && !me.correct && (
               <p className="muted" style={{ margin: 0 }}>
-                The answer was <b>{correctText}</b>
+                {t.answerWas} <b>{correctText}</b>
               </p>
             )}
             <p style={{ margin: 0, fontWeight: 800 }}>
-              {me.score} {me.score === 1 ? "point" : "points"} · #{me.rank} of {state.players.length}
+              {t.points(me.score)} · {t.rankOf(me.rank, state.players.length)}
             </p>
           </div>
           <Leaderboard
@@ -323,12 +348,12 @@ function PlayerStage({
         <div className="stack">
           <div className={`card status-card ${me.rank === 1 ? "good" : ""}`}>
             <div className="emoji">{me.rank === 1 ? "🏆" : me.rank <= 3 ? "🥳" : "👏"}</div>
-            <p className="big">{me.rank === 1 ? "You won!" : `You finished #${me.rank}`}</p>
+            <p className="big">{me.rank === 1 ? t.youWon : t.youFinished(me.rank)}</p>
             <p className="muted" style={{ margin: 0 }}>
-              {me.score} {me.score === 1 ? "point" : "points"}
+              {t.points(me.score)}
             </p>
             <Link className="btn" href="/">
-              Play again
+              {t.playAgain}
             </Link>
           </div>
           <Leaderboard
@@ -348,21 +373,20 @@ function PlayerStage({
   );
 }
 
-function RoundLabel({ state }: { state: GameState }) {
+function RoundLabel({ state, t }: { state: GameState; t: Dictionary }) {
   return (
     <p className="muted" style={{ margin: "0 0 0.2rem", fontWeight: 800 }}>
-      Round {state.roundNo}
-      {state.settings.maxRounds > 0 ? ` of ${state.settings.maxRounds}` : ""}
+      {t.roundOf(state.roundNo, state.settings.maxRounds)}
     </p>
   );
 }
 
-function AnswerLocked() {
+function AnswerLocked({ t }: { t: Dictionary }) {
   return (
     <div className="card status-card">
       <div className="emoji">🔒</div>
-      <p className="big">Answer locked</p>
-      <p className="muted">Wait for the host to reveal the answer.</p>
+      <p className="big">{t.answerLocked}</p>
+      <p className="muted">{t.waitForReveal}</p>
     </div>
   );
 }
