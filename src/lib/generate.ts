@@ -2,7 +2,6 @@
  * Custom games: Claude writes the categories and questions from the host's
  * prompt. Server-side only. Needs ANTHROPIC_API_KEY.
  */
-import type Anthropic from "@anthropic-ai/sdk";
 import { betaJSONSchemaOutputFormat } from "@anthropic-ai/sdk/helpers/beta/json-schema";
 import { FALLBACK_BETA, getClient, logApiError, MODEL } from "@/lib/anthropic";
 import type { Language } from "@/lib/i18n";
@@ -121,7 +120,7 @@ const LANGUAGE_NAMES: Record<Language, string> = { en: "English", da: "Danish" }
 const QUESTION_SYSTEM = `You write one question at a time for a live pub-quiz game. The host sets the topic; the players voted for a category within it.
 Rules:
 - Write exactly one question that fits both the host's topic and the chosen category.
-- Use web search to check facts, especially anything recent or time-bound. Only ask about things you have confirmed, and never invent events.
+- Only ask about facts you are confident are correct. Never invent events, people or results. If you know little about the topic or the period, ask about the parts you know well rather than guessing.
 - There must be exactly one clearly correct answer that well-informed players would agree on.
 - Choose type "multiple" (one correct answer and exactly 3 plausible, clearly wrong answers) or type "boolean" (a true/false statement). Prefer "multiple"; use "boolean" now and then.
 - For "boolean", set correct to "True" or "False" and incorrect to the other one, both in English, whatever the game language.
@@ -215,42 +214,27 @@ export async function generateQuestion(opts: {
       : "This is the first question of the game.",
   ].join("\n\n");
 
-  const messages: Anthropic.Beta.BetaMessageParam[] = [{ role: "user", content: userText }];
-  let container: string | undefined;
   try {
-    for (let attempt = 0; attempt < 3; attempt++) {
-      const response = await anthropic.beta.messages.create(
-        {
-          model: MODEL,
-          max_tokens: 8000,
-          output_config: { effort: "low", format: { type: "json_schema", schema: QUESTION_SCHEMA } },
-          tools: [{ type: "web_search_20260318", name: "web_search", max_uses: 3 }],
-          betas: [FALLBACK_BETA],
-          fallbacks: "default",
-          system: QUESTION_SYSTEM,
-          messages,
-          ...(container ? { container } : {}),
-        },
-        // The loading phase is retried after 90 s, so keep one call well under that.
-        { timeout: 70_000, maxRetries: 0 },
-      );
-      container = response.container?.id ?? container;
-      const stop = response.stop_reason as string;
-      if (stop === "pause_turn") {
-        // The server-side search loop paused: send the turn back to resume it.
-        messages.push({ role: "assistant", content: response.content });
-        continue;
-      }
-      if (stop !== "end_turn") {
-        console.warn(`Question generation stopped with ${stop}`, response.stop_details);
-        break;
-      }
-      const text = response.content.filter((b) => b.type === "text").at(-1);
-      if (!text || text.type !== "text") break;
-      const parsed = validate(JSON.parse(text.text) as RawQuestion);
-      if (!parsed) console.warn("Generated question failed validation");
+    const response = await anthropic.beta.messages.parse(
+      {
+        model: MODEL,
+        max_tokens: 4000,
+        output_config: { effort: "low", format: betaJSONSchemaOutputFormat(QUESTION_SCHEMA) },
+        betas: [FALLBACK_BETA],
+        fallbacks: "default",
+        system: QUESTION_SYSTEM,
+        messages: [{ role: "user", content: userText }],
+      },
+      // The loading phase is retried after 45 s, so keep one call well under that.
+      { timeout: 30_000, maxRetries: 0 },
+    );
+    const stop = response.stop_reason as string;
+    if (stop !== "end_turn") {
+      console.warn(`Question generation stopped with ${stop}`, response.stop_details);
+    } else if (response.parsed_output) {
+      const parsed = validate(response.parsed_output);
       if (parsed) return parsed;
-      break;
+      console.warn("Generated question failed validation");
     }
   } catch (error) {
     logApiError("Question generation", error);
