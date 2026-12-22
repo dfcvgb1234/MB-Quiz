@@ -10,7 +10,8 @@ import {
 } from "@/lib/game";
 
 export const dynamic = "force-dynamic";
-export const maxDuration = 60;
+// Loading an AI question (with web search) runs after the response.
+export const maxDuration = 120;
 
 /** Host controls: start, close-voting, reveal, next, end, kick. */
 export async function POST(request: Request, context: CodeContext) {

@@ -5,6 +5,7 @@ import { useState } from "react";
 import { CodeForm } from "@/components/CodeForm";
 import { LanguageSwitch } from "@/components/LanguageSwitch";
 import { post } from "@/lib/client";
+import { MAX_PROMPT_LENGTH } from "@/lib/limits";
 import { dictionary, errorText } from "@/lib/i18n";
 import { writeHostToken } from "@/lib/storage";
 import { useDocumentLanguage, usePreferredLanguage } from "@/lib/usePreferredLanguage";
@@ -16,14 +17,21 @@ export function Landing() {
   useDocumentLanguage(language);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [custom, setCustom] = useState(false);
+  const [prompt, setPrompt] = useState("");
 
   const host = async () => {
+    const topic = custom ? prompt.trim() : "";
+    if (custom && !topic) {
+      setError(t.writePromptFirst);
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
       const { code, hostToken } = await post<{ code: string; hostToken: string }>(
         "/api/games",
-        { language },
+        topic ? { language, prompt: topic } : { language },
       );
       writeHostToken(code, hostToken);
       router.push(`/host/${code}`);
@@ -52,8 +60,35 @@ export function Landing() {
           <p className="muted" style={{ margin: 0 }}>
             {t.hostIntro}
           </p>
+          <label className="toggle">
+            <input
+              type="checkbox"
+              checked={custom}
+              disabled={busy}
+              onChange={(e) => setCustom(e.target.checked)}
+            />
+            <span>{t.customGame}</span>
+          </label>
+          {custom && (
+            <div className="field">
+              <label htmlFor="custom-prompt">{t.customPromptLabel}</label>
+              <textarea
+                id="custom-prompt"
+                className="input textarea"
+                rows={3}
+                maxLength={MAX_PROMPT_LENGTH}
+                placeholder={t.customPromptPlaceholder}
+                value={prompt}
+                disabled={busy}
+                onChange={(e) => setPrompt(e.target.value)}
+              />
+              <p className="muted" style={{ margin: 0, fontSize: "0.9rem" }}>
+                {t.customHint}
+              </p>
+            </div>
+          )}
           <button className="btn big" onClick={host} disabled={busy}>
-            {busy ? t.creating : t.hostAGame}
+            {busy ? (custom ? t.creatingWithAi : t.creating) : t.hostAGame}
           </button>
           {error && <p className="error">{errorText(language, error)}</p>}
         </section>
