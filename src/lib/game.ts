@@ -34,10 +34,6 @@ export const GAME_TTL_MS = 8 * 60 * 60 * 1000;
 export const MAX_PLAYERS = 60;
 export const OPTIONS_PER_VOTE = 4;
 const LOADING_STALE_MS = 45_000;
-/** AI questions use web search, which can take a while. */
-const CUSTOM_LOADING_STALE_MS = 90_000;
-const loadingStaleMs = (game: GameRow) =>
-  game.custom_prompt ? CUSTOM_LOADING_STALE_MS : LOADING_STALE_MS;
 
 /** For every setting, 0 means "no limit": no point target, no round limit, no timer. */
 export const LIMITS = {
@@ -393,7 +389,7 @@ async function claimLoading(game: GameRow): Promise<boolean> {
     `update games set status = 'loading', phase_started_at = $2, phase_ends_at = null
      where id = $1 and round_no = $3 and (status = 'voting' or (status = 'loading' and phase_started_at < $4))
      returning id`,
-    [game.id, iso(now), game.round_no, iso(now - loadingStaleMs(game))],
+    [game.id, iso(now), game.round_no, iso(now - LOADING_STALE_MS)],
   );
   return claimed.length > 0;
 }
@@ -515,7 +511,7 @@ async function advance(game: GameRow, force = false): Promise<GameRow> {
     }
     // The OpenTDB call can take a while, so it finishes after the response.
     if (ready && (await claimLoading(game))) after(loadQuestion(game).catch(console.error));
-  } else if (game.status === "loading" && now - started > loadingStaleMs(game)) {
+  } else if (game.status === "loading" && now - started > LOADING_STALE_MS) {
     if (await claimLoading(game)) after(loadQuestion(game).catch(console.error));
   } else if (game.status === "question") {
     let ready = force || (ends != null && ends <= now);

@@ -3,8 +3,7 @@ import { getState } from "@/lib/game";
 
 export const dynamic = "force-dynamic";
 // Moving from voting to a question can wait on OpenTDB's rate limit.
-// Loading an AI question (with web search) runs after the response.
-export const maxDuration = 120;
+export const maxDuration = 60;
 
 export async function GET(request: Request, context: CodeContext) {
   const { code } = await context.params;
