@@ -272,7 +272,9 @@ function PlayerStage({
               ? categoryLabel(language, round.categoryId, round.categoryName)
               : t.getReady}
           </p>
-          <p className="muted">{t.gettingQuestion}</p>
+          <p className="muted">
+            {state.settings.customPrompt ? t.writingQuestion : t.gettingQuestion}
+          </p>
         </div>
       );
 

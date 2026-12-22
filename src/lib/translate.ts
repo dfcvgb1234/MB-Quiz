@@ -3,25 +3,17 @@
  * Needs ANTHROPIC_API_KEY. Without it, or if a call fails, the question stays
  * in English so a round is never blocked by translation.
  */
-import Anthropic from "@anthropic-ai/sdk";
 import { betaJSONSchemaOutputFormat } from "@anthropic-ai/sdk/helpers/beta/json-schema";
 import type { Language } from "@/lib/i18n";
 import type { TriviaQuestion } from "@/lib/opentdb";
+import { FALLBACK_BETA, getClient, logApiError, MODEL } from "@/lib/anthropic";
 
-const LANGUAGE_NAMES: Record<Exclude<Language, "en">, string> = { da: "Danish" };
+export const LANGUAGE_NAMES: Record<Exclude<Language, "en">, string> = { da: "Danish" };
 
 /** True/False are fixed, so they are not sent to the model. */
-const BOOLEAN_ANSWERS: Record<Exclude<Language, "en">, Record<string, string>> = {
+export const BOOLEAN_ANSWERS: Record<Exclude<Language, "en">, Record<string, string>> = {
   da: { True: "Sandt", False: "Falsk" },
 };
-
-let client: Anthropic | null = null;
-function getClient(): Anthropic | null {
-  if (!process.env.ANTHROPIC_API_KEY) return null;
-  // The loading phase is retried after 45 s, so keep a single call well under that.
-  client ??= new Anthropic({ timeout: 15_000, maxRetries: 1 });
-  return client;
-}
 
 const SYSTEM = `You translate pub-quiz trivia questions from English for a live quiz game.
 Rules:
@@ -59,7 +51,7 @@ export async function translateQuestion(
 
   try {
     const response = await anthropic.beta.messages.parse({
-      model: "claude-opus-5-5",
+      model: MODEL,
       max_tokens: 4000,
       output_config: {
         effort: "low",
@@ -73,8 +65,7 @@ export async function translateQuestion(
           additionalProperties: false,
         }),
       },
-      // A declined request is re-run on Anthropic's recommended fallback model.
-      betas: ["server-side-fallback-2026-07-01"],
+      betas: [FALLBACK_BETA],
       fallbacks: "default",
       system: SYSTEM,
       messages: [
@@ -83,7 +74,7 @@ export async function translateQuestion(
           content: `Translate into ${LANGUAGE_NAMES[language]}.\n\n${JSON.stringify(toTranslate)}`,
         },
       ],
-    });
+    }, { timeout: 15_000 });
 
     if (response.stop_reason === "refusal") {
       console.warn("Translation was refused", response.stop_details);
@@ -98,15 +89,7 @@ export async function translateQuestion(
     }
     return { question: out.question.trim(), answers: out.answers.map((a) => a.trim()) };
   } catch (error) {
-    if (error instanceof Anthropic.AuthenticationError) {
-      console.error("Translation failed: ANTHROPIC_API_KEY was rejected");
-    } else if (error instanceof Anthropic.RateLimitError) {
-      console.error("Translation failed: rate limited");
-    } else if (error instanceof Anthropic.APIError) {
-      console.error(`Translation failed: API error ${error.status}`, error.message);
-    } else {
-      console.error("Translation failed", error);
-    }
+    logApiError("Translation", error);
     return null;
   }
 }

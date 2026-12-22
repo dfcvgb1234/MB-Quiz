@@ -2,7 +2,8 @@ import { body, handle, playerToken, type CodeContext } from "@/lib/api";
 import { castVote } from "@/lib/game";
 
 export const dynamic = "force-dynamic";
-export const maxDuration = 60;
+// Loading an AI question (with web search) runs after the response.
+export const maxDuration = 120;
 
 export async function POST(request: Request, context: CodeContext) {
   const { code } = await context.params;

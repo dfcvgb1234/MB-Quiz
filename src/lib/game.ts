@@ -11,7 +11,14 @@ import {
   type Category,
   type Difficulty,
 } from "@/lib/opentdb";
-import { translateQuestion } from "@/lib/translate";
+import { BOOLEAN_ANSWERS, translateQuestion } from "@/lib/translate";
+import {
+  cleanPrompt,
+  generateCategories,
+  GenerateError,
+  generateQuestion,
+  type CustomCategory,
+} from "@/lib/generate";
 
 /** lobby → voting → loading → question → locked → revealed → voting … → finished */
 export type Status =
@@ -27,6 +34,10 @@ export const GAME_TTL_MS = 8 * 60 * 60 * 1000;
 export const MAX_PLAYERS = 60;
 export const OPTIONS_PER_VOTE = 4;
 const LOADING_STALE_MS = 45_000;
+/** AI questions use web search, which can take a while. */
+const CUSTOM_LOADING_STALE_MS = 90_000;
+const loadingStaleMs = (game: GameRow) =>
+  game.custom_prompt ? CUSTOM_LOADING_STALE_MS : LOADING_STALE_MS;
 
 /** For every setting, 0 means "no limit": no point target, no round limit, no timer. */
 export const LIMITS = {
@@ -61,8 +72,13 @@ type GameRow = {
   phase_started_at: string | Date | null;
   phase_ends_at: string | Date | null;
   last_error: string | null;
+  custom_prompt: string | null;
+  custom_categories: CustomCategory[] | null;
   created_at: string | Date;
 };
+
+/** A category offered in a vote. Custom ones also carry their Danish name. */
+type RoundCategory = Category & { da?: string };
 
 type PlayerRow = {
   id: string;
@@ -75,7 +91,7 @@ type PlayerRow = {
 type RoundRow = {
   id: string;
   round_no: number;
-  category_options: Category[];
+  category_options: RoundCategory[];
   category_id: number | null;
   category_name: string | null;
   question: string | null;
@@ -101,6 +117,10 @@ export type GameState = {
     language: Language;
     roundSeconds: number;
     voteSeconds: number;
+    /** The host's prompt for an AI-written game, or null for OpenTDB questions. */
+    customPrompt: string | null;
+    /** The AI category pool, named in the game's language. */
+    customCategories: string[] | null;
   };
   roundNo: number;
   /** True during the last round when there is a round limit. */
@@ -210,9 +230,20 @@ async function playerCount(gameId: string): Promise<number> {
 
 export async function createGame(
   rawLanguage?: unknown,
+  rawPrompt?: unknown,
 ): Promise<{ code: string; hostToken: string }> {
   const language: Language = isLanguage(rawLanguage) ? rawLanguage : "en";
-  const token = await requestToken();
+  const prompt = cleanPrompt(rawPrompt);
+  let customCategories: CustomCategory[] | null = null;
+  if (prompt) {
+    try {
+      customCategories = await generateCategories(prompt);
+    } catch (error) {
+      if (error instanceof GenerateError) throw new GameError(error.message, 502);
+      throw error;
+    }
+  }
+  const token = prompt ? null : await requestToken();
   for (let attempt = 0; attempt < 8; attempt++) {
     const code = newGameCode();
     const hostToken = newToken();
@@ -220,9 +251,17 @@ export async function createGame(
     // Reuse a code only once its old game has expired.
     await sql("delete from games where code = $1 and created_at < $2", [code, cutoff]);
     const rows = await sql<{ code: string }>(
-      `insert into games (id, code, host_token, opentdb_token, language)
-       values ($1, $2, $3, $4, $5) on conflict (code) do nothing returning code`,
-      [newId(), code, hostToken, token, language],
+      `insert into games (id, code, host_token, opentdb_token, language, custom_prompt, custom_categories)
+       values ($1, $2, $3, $4, $5, $6, $7) on conflict (code) do nothing returning code`,
+      [
+        newId(),
+        code,
+        hostToken,
+        token,
+        language,
+        prompt || null,
+        customCategories ? JSON.stringify(customCategories) : null,
+      ],
     );
     if (rows.length > 0) return { code, hostToken };
   }
@@ -320,7 +359,10 @@ async function startVoting(game: GameRow, fromStatuses: Status[]): Promise<boole
     ],
   );
   if (claimed.length === 0) return false;
-  const options = shuffle(CATEGORIES).slice(0, OPTIONS_PER_VOTE);
+  const pool: RoundCategory[] = game.custom_categories?.length
+    ? game.custom_categories.map((c) => ({ id: c.id, name: c.en, da: c.da }))
+    : CATEGORIES;
+  const options = shuffle(pool).slice(0, OPTIONS_PER_VOTE);
   await sql(
     `insert into rounds (id, game_id, round_no, category_options)
      values ($1, $2, $3, $4) on conflict (game_id, round_no) do nothing`,
@@ -351,7 +393,7 @@ async function claimLoading(game: GameRow): Promise<boolean> {
     `update games set status = 'loading', phase_started_at = $2, phase_ends_at = null
      where id = $1 and round_no = $3 and (status = 'voting' or (status = 'loading' and phase_started_at < $4))
      returning id`,
-    [game.id, iso(now), game.round_no, iso(now - LOADING_STALE_MS)],
+    [game.id, iso(now), game.round_no, iso(now - loadingStaleMs(game))],
   );
   return claimed.length > 0;
 }
@@ -361,9 +403,12 @@ async function loadQuestion(game: GameRow): Promise<void> {
   const round = await currentRound(game);
   if (!round) return;
 
-  let category: Category;
+  let category: RoundCategory;
   if (round.category_id != null) {
-    category = { id: round.category_id, name: round.category_name ?? categoryName(round.category_id) };
+    category = round.category_options.find((c) => c.id === round.category_id) ?? {
+      id: round.category_id,
+      name: round.category_name ?? categoryName(round.category_id),
+    };
   } else {
     category = pickCategory(round.category_options, await voteTallies(round));
     await sql("update rounds set category_id = $2, category_name = $3 where id = $1", [
@@ -374,17 +419,35 @@ async function loadQuestion(game: GameRow): Promise<void> {
   }
 
   try {
-    const q = await fetchQuestion({
-      categoryId: category.id,
-      difficulty: game.difficulty,
-      token: game.opentdb_token,
-    });
+    const custom = Boolean(game.custom_prompt);
+    const q = custom
+      ? await generateQuestion({
+          prompt: game.custom_prompt ?? "",
+          category: category.name,
+          difficulty: game.difficulty,
+          language: game.language,
+          previous: await previousQuestions(game),
+        })
+      : await fetchQuestion({
+          categoryId: category.id,
+          difficulty: game.difficulty,
+          token: game.opentdb_token,
+        });
     const answers =
       q.type === "boolean" ? ["True", "False"] : shuffle([q.correct, ...q.incorrect]);
     const correctIndex = answers.indexOf(q.correct);
+    // AI questions are written in the game's language already; only True/False is fixed.
     // Translated answers keep their order, so the correct index still holds.
     // If translation is unavailable, the round goes ahead in English.
-    const translated = await translateQuestion(q, answers, game.language);
+    const translated = custom
+      ? {
+          question: q.question,
+          answers:
+            q.type === "boolean" && game.language !== "en"
+              ? answers.map((a) => BOOLEAN_ANSWERS[game.language as "da"][a] ?? a)
+              : answers,
+        }
+      : await translateQuestion(q, answers, game.language);
     await sql(
       `update rounds set question = $2, question_type = $3, difficulty = $4,
          answers = $5, correct_index = $6 where id = $1`,
@@ -412,6 +475,15 @@ async function loadQuestion(game: GameRow): Promise<void> {
       [game.id, iso(Date.now() + 6000), message, game.round_no],
     );
   }
+}
+
+/** Earlier questions in this game, so AI questions don't repeat. */
+async function previousQuestions(game: GameRow): Promise<string[]> {
+  const rows = await sql<{ question: string }>(
+    "select question from rounds where game_id = $1 and question is not null order by round_no",
+    [game.id],
+  );
+  return rows.map((r) => r.question);
 }
 
 async function lockQuestion(game: GameRow): Promise<void> {
@@ -443,7 +515,7 @@ async function advance(game: GameRow, force = false): Promise<GameRow> {
     }
     // The OpenTDB call can take a while, so it finishes after the response.
     if (ready && (await claimLoading(game))) after(loadQuestion(game).catch(console.error));
-  } else if (game.status === "loading" && now - started > LOADING_STALE_MS) {
+  } else if (game.status === "loading" && now - started > loadingStaleMs(game)) {
     if (await claimLoading(game)) after(loadQuestion(game).catch(console.error));
   } else if (game.status === "question") {
     let ready = force || (ends != null && ends <= now);
@@ -591,6 +663,10 @@ export async function getState(
   const ranked = rankPlayers(players);
   const round = await currentRound(game);
   const revealed = game.status === "revealed" || game.status === "finished";
+  const language: Language = isLanguage(game.language) ? game.language : "en";
+  /** A category's name in the game's language (custom categories carry their own). */
+  const localName = (c: { name: string; da?: string }) =>
+    language === "da" && c.da ? c.da : c.name;
 
   let roundView: GameState["round"] = null;
   let myVote: number | null = null;
@@ -611,10 +687,21 @@ export async function getState(
       );
     }
     roundView = {
-      categoryOptions: round.category_options.map((c) => ({ ...c, votes: tallies.get(c.id) ?? 0 })),
+      categoryOptions: round.category_options.map((c) => ({
+        id: c.id,
+        name: localName(c),
+        votes: tallies.get(c.id) ?? 0,
+      })),
       votesCast: [...tallies.values()].reduce((a, b) => a + b, 0),
       categoryId: game.status === "voting" ? null : round.category_id,
-      categoryName: game.status === "voting" ? null : round.category_name,
+      categoryName:
+        game.status === "voting" || !round.category_name
+          ? null
+          : localName(
+              round.category_options.find((c) => c.id === round.category_id) ?? {
+                name: round.category_name,
+              },
+            ),
       question: showQuestion ? round.question : null,
       questionType: showQuestion ? round.question_type : null,
       difficulty: showQuestion ? round.difficulty : null,
@@ -643,9 +730,13 @@ export async function getState(
       targetScore: game.target_score,
       maxRounds: game.max_rounds,
       difficulty: game.difficulty,
-      language: isLanguage(game.language) ? game.language : "en",
+      language,
       roundSeconds: game.round_seconds,
       voteSeconds: game.vote_seconds,
+      customPrompt: game.custom_prompt,
+      customCategories: game.custom_categories
+        ? game.custom_categories.map((c) => (language === "da" ? c.da : c.en))
+        : null,
     },
     roundNo: game.round_no,
     isFinalRound: game.max_rounds > 0 && game.round_no >= game.max_rounds,

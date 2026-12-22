@@ -20,6 +20,18 @@ const en = {
   gameCode: "Game code",
   join: "Join",
   language: "Language",
+  customGame: "Custom game (AI questions)",
+  customPromptLabel: "What should the quiz be about?",
+  customPromptPlaceholder: "e.g. Things that happened in Denmark in 2026",
+  customHint: "Claude writes the categories and questions from your prompt and checks facts on the web. Creating takes a few seconds.",
+  creatingWithAi: "Creating with AI…",
+  writePromptFirst: "Write what the quiz should be about",
+  customTopic: "Quiz topic",
+  aiCategories: "Categories written by Claude",
+  customHowItWorks:
+    "Each round the players vote on a category, then answer a question Claude writes about your topic. One point per correct answer.",
+  aiNote: "Questions are written by AI and may now and then contain mistakes.",
+  writingQuestion: "Claude is writing the question…",
 
   gameNotFoundTitle: (code: string) => `Game ${code} was not found`,
   gameMayHaveEnded: "It may have ended or expired.",
@@ -126,6 +138,18 @@ const da: Dictionary = {
   gameCode: "Spilkode",
   join: "Deltag",
   language: "Sprog",
+  customGame: "Eget spil (AI-spørgsmål)",
+  customPromptLabel: "Hvad skal quizzen handle om?",
+  customPromptPlaceholder: "fx Ting der er sket i Danmark i 2026",
+  customHint: "Claude skriver kategorier og spørgsmål ud fra din beskrivelse og tjekker fakta på nettet. Det tager et par sekunder at oprette.",
+  creatingWithAi: "Opretter med AI…",
+  writePromptFirst: "Skriv hvad quizzen skal handle om",
+  customTopic: "Quizzens emne",
+  aiCategories: "Kategorier skrevet af Claude",
+  customHowItWorks:
+    "Hver runde stemmer spillerne om en kategori og svarer derefter på et spørgsmål, som Claude skriver om dit emne. Et point pr. rigtigt svar.",
+  aiNote: "Spørgsmålene er skrevet af AI og kan en gang imellem indeholde fejl.",
+  writingQuestion: "Claude skriver spørgsmålet…",
 
   gameNotFoundTitle: (code) => `Spil ${code} blev ikke fundet`,
   gameMayHaveEnded: "Det er måske slut eller udløbet.",
@@ -301,6 +325,12 @@ const ERRORS: Record<Exclude<Language, "en">, Record<string, string>> = {
     "OpenTDB had no question for that category":
       "Spørgsmålsdatabasen havde intet spørgsmål i den kategori",
     "Could not get a question": "Kunne ikke hente et spørgsmål",
+    "Could not make categories from that prompt, try rewording it":
+      "Kunne ikke lave kategorier ud fra den beskrivelse, prøv at omformulere den",
+    "Could not make categories from that prompt, try again":
+      "Kunne ikke lave kategorier ud fra den beskrivelse, prøv igen",
+    "Custom games need an AI connection, which is not set up":
+      "Egne spil kræver en AI-forbindelse, som ikke er sat op",
   },
 };
 

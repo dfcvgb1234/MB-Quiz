@@ -286,6 +286,11 @@ function Stage({
             {round?.categoryName ? categoryLabel(language, round.categoryId, round.categoryName) : "…"}
           </h2>
           <div className="spinner" />
+          {state.settings.customPrompt && (
+            <p className="muted" style={{ fontSize: "1.2rem", fontWeight: 800, margin: 0 }}>
+              {t.writingQuestion}
+            </p>
+          )}
         </div>
       </section>
     );
@@ -405,6 +410,24 @@ function Lobby({
             </div>
           )}
         </div>
+        {s.customPrompt && (
+          <div className="card stack">
+            <h2>{t.customTopic}</h2>
+            <p style={{ margin: 0, fontWeight: 800 }}>“{s.customPrompt}”</p>
+            {s.customCategories && (
+              <>
+                <span className="label muted">{t.aiCategories}</span>
+                <div className="players">
+                  {s.customCategories.map((name) => (
+                    <span key={name} className="chip">
+                      {name}
+                    </span>
+                  ))}
+                </div>
+              </>
+            )}
+          </div>
+        )}
       </div>
       <div className="card stack">
         <h2>{t.gameSettings}</h2>
@@ -501,10 +524,15 @@ function Lobby({
         </div>
         <p style={{ margin: 0, fontWeight: 800 }}>{endConditionText(t, s)}</p>
         <p className="muted" style={{ margin: 0 }}>
-          {t.howItWorks}
+          {s.customPrompt ? t.customHowItWorks : t.howItWorks}
           {s.voteSeconds === 0 || s.roundSeconds === 0 ? t.noTimerNote : ""}
         </p>
-        {s.language !== "en" && (
+        {s.customPrompt && (
+          <p className="muted" style={{ margin: 0 }}>
+            {t.aiNote}
+          </p>
+        )}
+        {s.language !== "en" && !s.customPrompt && (
           <p className="muted" style={{ margin: 0 }}>
             {t.languageNote}
           </p>
